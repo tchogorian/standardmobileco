@@ -41,7 +41,7 @@ export async function createSession(env, { offer, lines, successUrl, cancelUrl, 
   const expiresAt = Math.floor(Date.now() / 1000) + 31 * 60;
   const session = await api(env, 'POST', '/checkout/sessions', {
     mode: 'payment',
-    payment_method_types: ['card'],
+    allowed_payment_method_types: ['card'],
     customer_email: offer.customer.email,
     client_reference_id: offer.id,
     metadata: { offerId: offer.id },
