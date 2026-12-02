@@ -6,6 +6,10 @@ import { listOffers, decideOffer, listUsers, decideUser } from './admin.js';
 import * as accounts from './accounts.js';
 import * as qbo from './qbo.js';
 import * as ebay from './ebay.js';
+import { startCheckout, payOffer, requestTransfer, cancelCheckout, stripeWebhook, sweepCheckouts } from './checkout.js';
+
+// Server-to-server callers that send no Origin header and authenticate another way.
+const NO_ORIGIN_PATHS = new Set(['/api/sync/stock', '/api/stripe/webhook']);
 
 function redirect(location) {
   return new Response(null, { status: 302, headers: { Location: location, 'Cache-Control': 'no-store' } });
@@ -22,14 +26,17 @@ async function route(request, env, ctx) {
   const method = request.method;
 
   // Writes must come from our own pages. Browsers always send Origin on cross-site writes, so a
-  // missing header is only tolerated for the bearer-token sync job, which carries no cookie.
+  // missing header is only tolerated for the bearer-token sync job and the signed Stripe webhook,
+  // neither of which carries a cookie.
   if (method !== 'GET' && method !== 'HEAD') {
     const origin = request.headers.get('Origin');
-    if (origin ? !isSiteOrigin(origin, env) : path !== '/api/sync/stock') throw new HttpError(403, 'Forbidden.');
+    if (origin ? !isSiteOrigin(origin, env) : !NO_ORIGIN_PATHS.has(path)) throw new HttpError(403, 'Forbidden.');
   }
 
   if (path === '/api/stock' && method === 'GET') return getStock(request, env);
   if (path === '/api/offers' && method === 'POST') return submitOffer(request, env, ctx);
+  if (path === '/api/checkout' && method === 'POST') return startCheckout(request, env, ctx);
+  if (path === '/api/stripe/webhook' && method === 'POST') return stripeWebhook(request, env, ctx);
   if (path === '/api/sync/stock' && method === 'PUT') return syncStock(request, env);
 
   if (path === '/api/account/signup' && method === 'POST') return accounts.signup(request, env, ctx);
@@ -42,8 +49,13 @@ async function route(request, env, ctx) {
   if (path === '/api/account/reset' && method === 'POST') return accounts.resetPassword(request, env);
   if (path === '/api/account/offers' && method === 'GET') return myOffers(request, env);
 
-  let m = path.match(/^\/api\/account\/offers\/(OF-[A-Z0-9]{10})\/accept$/);
-  if (m && method === 'POST') return acceptCounter(request, env, ctx, m[1]);
+  let m = path.match(/^\/api\/account\/offers\/(OF-[A-Z0-9]{10})\/(accept|pay|transfer|cancel)$/);
+  if (m && method === 'POST') {
+    if (m[2] === 'accept') return acceptCounter(request, env, ctx, m[1]);
+    if (m[2] === 'pay') return payOffer(request, env, ctx, m[1]);
+    if (m[2] === 'transfer') return requestTransfer(request, env, ctx, m[1]);
+    return cancelCheckout(request, env, ctx, m[1]);
+  }
 
   m = path.match(/^\/api\/invoices\/(OF-[A-Z0-9]{10})\/pdf$/);
   if (m && method === 'GET') {
@@ -65,7 +77,7 @@ async function route(request, env, ctx) {
     const admin = await requireAdmin(request, env);
 
     if (path === '/api/admin/offers' && method === 'GET') return listOffers(env);
-    m = path.match(/^\/api\/admin\/offers\/(OF-[A-Z0-9]{10})\/(accept|deny|counter|release)$/);
+    m = path.match(/^\/api\/admin\/offers\/(OF-[A-Z0-9]{10})\/(accept|deny|counter|release|approve_transfer|card_only)$/);
     if (m && method === 'POST') return decideOffer(request, env, ctx, admin, m[1], m[2]);
 
     if (path === '/api/admin/users' && method === 'GET') return listUsers(env);
@@ -109,5 +121,6 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(ebay.scheduledSync(env));
     ctx.waitUntil(checkPayments(env, ctx).catch((err) => console.error('payment check failed', err.message)));
+    ctx.waitUntil(sweepCheckouts(env, ctx).catch((err) => console.error('checkout sweep failed', err.message)));
   },
 };
