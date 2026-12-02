@@ -1,7 +1,7 @@
 import { HttpError, json, verifyLink } from './util.js';
 import { requireAdmin } from './access.js';
 import { getStock, syncStock } from './stock.js';
-import { submitOffer, getOffer, myOffers, acceptCounter } from './offers.js';
+import { submitOffer, getOffer, myOffers, acceptCounter, checkPayments } from './offers.js';
 import { listOffers, decideOffer, listUsers, decideUser } from './admin.js';
 import * as accounts from './accounts.js';
 import * as qbo from './qbo.js';
@@ -108,5 +108,6 @@ export default {
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(ebay.scheduledSync(env));
+    ctx.waitUntil(checkPayments(env, ctx).catch((err) => console.error('payment check failed', err.message)));
   },
 };

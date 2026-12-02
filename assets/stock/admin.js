@@ -4,7 +4,8 @@ import { h, formatDateTime } from './dom.js';
 const TABS = [
   ['pending', 'Needs review'],
   ['countered', 'Countered'],
-  ['accepted', 'Invoiced'],
+  ['accepted', 'Awaiting payment'],
+  ['paid', 'Paid'],
   ['denied', 'Denied'],
   ['all', 'All'],
 ];
@@ -209,7 +210,7 @@ function renderOffer(o) {
         h('div', { class: 'oc-who' },
           o.customer.name, o.customer.company ? ` \u00b7 ${o.customer.company}` : '',
           h('span', { class: 'c' }, `${o.customer.email} \u00b7 ${o.customer.phone} \u00b7 ${formatDateTime(o.createdAt)} \u00b7 ${o.id}`)),
-        h('span', { class: `status ${o.status}` }, o.status === 'accepted' ? 'invoiced' : o.status)),
+        h('span', { class: `status ${o.status}` }, o.status === 'accepted' ? 'awaiting payment' : o.status)),
       h('div', { class: 'oc-nums' },
         h('div', {}, h('div', { class: 'l' }, 'Asking'), h('div', { class: 'v' }, formatMoney(o.askingTotal))),
         h('div', {}, h('div', { class: 'l' }, below ? `Offer (\u2212${pct}%)` : 'Offer'),
@@ -223,7 +224,10 @@ function renderOffer(o) {
       ? h('div', { class: 'qbo-error' }, `QuickBooks invoice failed, create it by hand for ${formatMoney(o.invoice.total)} (reference ${o.invoice.number}). ${o.invoice.qboError}`)
       : null,
     o.status === 'accepted' && o.invoice
-      ? h('div', { class: 'remove-ebay' }, `Invoice ${o.invoice.number} for ${formatMoney(o.invoice.total)}. End these listings on eBay using the links above.`)
+      ? h('div', { class: 'remove-ebay' }, `Invoice ${o.invoice.number} for ${formatMoney(o.invoice.total)}, awaiting payment. End these listings on eBay using the links above.`)
+      : null,
+    o.status === 'paid' && o.invoice
+      ? h('div', { class: 'remove-ebay' }, h('strong', {}, `Paid ${formatDateTime(o.invoice.paidAt)}. `), `Invoice ${o.invoice.number}, ${formatMoney(o.invoice.total)}. Ready to ship.`)
       : null,
     o.status === 'accepted' ? h('div', { class: 'oc-actions' },
       h('button', {

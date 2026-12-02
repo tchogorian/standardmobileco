@@ -104,6 +104,39 @@ export function emailCustomerDenied(env, offer, message) {
   return send(env, { to: offer.customer.email, replyTo: env.TEAM_EMAIL, subject: `Your offer ${offer.id}`, text });
 }
 
+export function notifyTeamPaid(env, offer) {
+  const inv = offer.invoice;
+  const text = [
+    `PAID: invoice ${inv.number} for ${formatMoney(inv.total)}. Ship it.`,
+    '',
+    `Customer: ${customerText(offer.customer)}`,
+    `Offer: ${offer.id}`,
+    '',
+    itemLines(offer.items),
+  ].join('\n');
+  return send(env, {
+    to: env.TEAM_EMAIL,
+    replyTo: offer.customer.email,
+    subject: `PAID ${inv.number} ${formatMoney(inv.total)}: ship to ${offer.customer.company || offer.customer.name}`.slice(0, 200),
+    text,
+  });
+}
+
+export function emailCustomerPaid(env, offer) {
+  const inv = offer.invoice;
+  const text = [
+    `Hi ${offer.customer.name},`,
+    '',
+    `We received your payment of ${formatMoney(inv.total)} for invoice ${inv.number}. Thank you.`,
+    "We're preparing your order and will send tracking once it ships.",
+    '',
+    offer.items.map((i) => `- ${i.title}`).join('\n'),
+    '',
+    'Standard Mobile Company',
+  ].join('\n');
+  return send(env, { to: offer.customer.email, replyTo: env.TEAM_EMAIL, subject: `Payment received for invoice ${inv.number}`, text });
+}
+
 export function notifyTeamSignup(env, user) {
   const text = [
     `New buyer account waiting for approval: ${user.company} (${user.name}).`,

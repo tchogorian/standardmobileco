@@ -154,7 +154,8 @@ table.inv tfoot tr.total td{font-size:1.05rem;padding-top:.8rem}
 .status{font-size:.62rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase;padding:.2rem .55rem;border-radius:6px}
 .status.pending{background:#fff4e0;color:var(--warn)}
 .status.countered{background:#eef4ff;color:var(--acc)}
-.status.accepted{background:#e7f6ec;color:var(--ok)}
+.status.accepted{background:#fff4e0;color:var(--warn)}
+.status.paid{background:#e7f6ec;color:var(--ok)}
 .status.denied{background:#fbeaea;color:var(--bad)}
 .admin-note.ok{background:#e7f6ec;border-color:#bfe3cb;color:#185c35}
 .admin-note .btn{margin-left:6px}

@@ -199,6 +199,22 @@ export async function createInvoice(env, offer, total, dueDate) {
   return { qboId: invoice.Id, number: invoice.DocNumber || invoice.Id };
 }
 
+// Returns Map(qboId -> { balance, total }) for the given invoice ids.
+export async function invoiceBalances(env, qboIds) {
+  const out = new Map();
+  for (let i = 0; i < qboIds.length; i += 50) {
+    const ids = qboIds.slice(i, i + 50).filter((id) => /^\d+$/.test(id));
+    if (!ids.length) continue;
+    const res = await query(env, `select Id, Balance, TotalAmt from Invoice where Id in (${ids.map((id) => `'${id}'`).join(',')}) maxresults 50`);
+    for (const inv of res.Invoice || []) out.set(String(inv.Id), { balance: Number(inv.Balance), total: Number(inv.TotalAmt) });
+  }
+  return out;
+}
+
+export async function connected(env) {
+  return !!(await getSetting(env, 'qbo_tokens'));
+}
+
 export function invoicePdf(env, qboId) {
   return api(env, 'GET', `/invoice/${encodeURIComponent(qboId)}/pdf`, { accept: 'application/pdf' });
 }
