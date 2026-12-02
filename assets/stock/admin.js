@@ -4,11 +4,17 @@ import { h, formatDateTime } from './dom.js';
 const TABS = [
   ['pending', 'Needs review'],
   ['countered', 'Countered'],
+  ['transfer_requested', 'Transfer requests'],
   ['accepted', 'Awaiting payment'],
+  ['checkout', 'In checkout'],
   ['paid', 'Paid'],
   ['denied', 'Denied'],
   ['all', 'All'],
 ];
+const STATUS_TEXT = {
+  accepted: 'awaiting payment', transfer_requested: 'transfer requested', checkout: 'in checkout',
+  expired: 'checkout expired', cancelled: 'checkout cancelled',
+};
 const BUYER_TABS = [
   ['pending', 'Waiting for approval'],
   ['approved', 'Approved'],
@@ -210,7 +216,7 @@ function renderOffer(o) {
         h('div', { class: 'oc-who' },
           o.customer.name, o.customer.company ? ` \u00b7 ${o.customer.company}` : '',
           h('span', { class: 'c' }, `${o.customer.email} \u00b7 ${o.customer.phone} \u00b7 ${formatDateTime(o.createdAt)} \u00b7 ${o.id}`)),
-        h('span', { class: `status ${o.status}` }, o.status === 'accepted' ? 'awaiting payment' : o.status)),
+        h('span', { class: `status ${o.status}` }, STATUS_TEXT[o.status] || o.status)),
       h('div', { class: 'oc-nums' },
         h('div', {}, h('div', { class: 'l' }, 'Asking'), h('div', { class: 'v' }, formatMoney(o.askingTotal))),
         h('div', {}, h('div', { class: 'l' }, below ? `Offer (\u2212${pct}%)` : 'Offer'),
@@ -223,21 +229,37 @@ function renderOffer(o) {
     o.status === 'accepted' && o.invoice && o.invoice.qboError
       ? h('div', { class: 'qbo-error' }, `QuickBooks invoice failed, create it by hand for ${formatMoney(o.invoice.total)} (reference ${o.invoice.number}). ${o.invoice.qboError}`)
       : null,
-    o.status === 'accepted' && o.invoice
-      ? h('div', { class: 'remove-ebay' }, `Invoice ${o.invoice.number} for ${formatMoney(o.invoice.total)}, awaiting payment. End these listings on eBay using the links above.`)
+    o.status === 'accepted' && o.payment?.method === 'transfer' && o.invoice
+      ? h('div', { class: 'remove-ebay' }, `Invoice ${o.invoice.number} for ${formatMoney(o.invoice.total)} sent, awaiting Zelle/wire. End these listings on eBay using the links above.`)
       : null,
-    o.status === 'paid' && o.invoice
-      ? h('div', { class: 'remove-ebay' }, h('strong', {}, `Paid ${formatDateTime(o.invoice.paidAt)}. `), `Invoice ${o.invoice.number}, ${formatMoney(o.invoice.total)}. Ready to ship.`)
+    o.status === 'accepted' && o.payment?.method !== 'transfer'
+      ? h('div', { class: 'remove-ebay' }, `Accepted at ${formatMoney(o.agreedAmount)}. Waiting for the buyer to pay by card.`)
       : null,
+    o.status === 'paid'
+      ? h('div', { class: 'remove-ebay' }, h('strong', {}, `Paid ${formatDateTime(o.payment?.paidAt || o.invoice?.paidAt)}${o.payment?.method === 'card' ? ' by card' : ''}. `),
+        `${formatMoney(o.agreedAmount ?? o.invoice?.total)}${o.invoice?.number ? `, invoice ${o.invoice.number}` : ''}. Ready to ship.`,
+        o.payment?.paymentIntent ? ` Stripe ${o.payment.paymentIntent}.` : '')
+      : null,
+    o.status === 'paid' && o.payment?.qboError
+      ? h('div', { class: 'qbo-error' }, `Recording the payment in QuickBooks failed; receive it on invoice ${o.invoice?.number} by hand. ${o.payment.qboError}`)
+      : null,
+    o.status === 'transfer_requested' ? h('div', { class: 'oc-actions' },
+      h('button', { class: 'btn sm', type: 'button', onclick: () => act('approve_transfer') }, 'Approve transfer & send invoice'),
+      h('button', { class: 'btn ghost sm', type: 'button', onclick: () => act('card_only') }, 'Card only'),
+      h('button', {
+        class: 'btn danger sm', type: 'button',
+        onclick: () => { if (confirm('Release these listings back to the stock page?')) act('release'); },
+      }, 'Release'),
+      err) : null,
     o.status === 'accepted' ? h('div', { class: 'oc-actions' },
       h('button', {
         class: 'btn ghost sm', type: 'button',
-        onclick: () => { if (confirm('Release these listings back to the stock page? Void the QuickBooks invoice separately.')) act('release'); },
+        onclick: () => { if (confirm('Release these listings back to the stock page? Any unpaid QuickBooks invoice is voided.')) act('release'); },
       }, 'Customer backed out: release listings'),
       err) : null,
     open ? h('div', { class: 'oc-actions' },
       h('button', { class: 'btn sm', type: 'button', onclick: () => act('accept') },
-        o.status === 'countered' ? `Accept at ${formatMoney(o.counterAmount)}` : 'Accept & invoice'),
+        o.status === 'countered' ? `Accept at ${formatMoney(o.counterAmount)}` : 'Accept'),
       counterInput,
       h('button', { class: 'btn ghost sm', type: 'button', onclick: () => act('counter', { counterAmount: Number(counterInput.value) }) }, 'Send counter'),
       h('button', { class: 'btn danger sm', type: 'button', onclick: () => { if (confirm('Deny this offer?')) act('deny'); } }, 'Deny'),

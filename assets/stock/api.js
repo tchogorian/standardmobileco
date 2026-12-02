@@ -27,11 +27,18 @@ export function getStock() {
   return request('GET', '/api/stock');
 }
 
-// input: { listingIds, offerAmount, notes }. Requires an approved buyer session; the invoice uses the account details.
-// -> { result:'invoiced', offerId, invoice } | { result:'received', offerId, askingTotal }
+// input: { listingIds, offerAmount (below asking), notes }. Requires an approved buyer session.
+// -> { result:'received', offerId, askingTotal }
 export function submitOffer(input) {
   return request('POST', '/api/offers', input);
 }
+
+// Buy now at listed prices. input: { listingIds, method:'card'|'transfer' }
+// -> { result:'checkout', offerId, url } (redirect to Stripe) | { result:'transfer_requested', offerId }
+export const startCheckout = (input) => request('POST', '/api/checkout', input);
+
+// Minimum order total for a bank-transfer request (mirrors TRANSFER_MIN on the server).
+export const TRANSFER_MIN = 2500;
 
 // ---------- buyer accounts ----------
 
@@ -45,6 +52,9 @@ export const forgotPassword = (input) => request('POST', '/api/account/forgot', 
 export const resetPassword = (input) => request('POST', '/api/account/reset', input);
 export const myOffers = () => request('GET', '/api/account/offers');
 export const acceptCounter = (offerId) => request('POST', `/api/account/offers/${encodeURIComponent(offerId)}/accept`, {});
+export const payOffer = (offerId) => request('POST', `/api/account/offers/${encodeURIComponent(offerId)}/pay`, {});
+export const requestTransfer = (offerId) => request('POST', `/api/account/offers/${encodeURIComponent(offerId)}/transfer`, {});
+export const cancelCheckout = (offerId) => request('POST', `/api/account/offers/${encodeURIComponent(offerId)}/cancel`, {});
 
 // ---------- admin ----------
 
@@ -58,7 +68,7 @@ export function listOffers() {
   return request('GET', '/api/admin/offers');
 }
 
-// action: 'accept' | 'deny' | 'counter' | 'release'
+// action: 'accept' | 'deny' | 'counter' | 'release' | 'approve_transfer' | 'card_only'
 export function decideOffer(offerId, action, { counterAmount, message } = {}) {
   return request('POST', `/api/admin/offers/${encodeURIComponent(offerId)}/${action}`, { counterAmount, message });
 }

@@ -1,6 +1,6 @@
 import {
   getMe, signup, login, logout, updateProfile, changePassword, forgotPassword, resetPassword,
-  myOffers, acceptCounter, formatMoney, whatsappLink,
+  myOffers, acceptCounter, payOffer, requestTransfer, formatMoney, whatsappLink,
 } from './api.js';
 import { h, formatDate, formatDateTime } from './dom.js';
 import { mountTurnstile } from './turnstile.js';
@@ -195,13 +195,20 @@ function showReset(token) {
 
 // ---------- logged in ----------
 
-const STATUS_LABEL = { pending: 'Under review', countered: 'Counter offer', accepted: 'Awaiting payment', paid: 'Paid', denied: 'Declined' };
+const STATUS_LABEL = {
+  pending: 'Under review', countered: 'Counter offer', accepted: 'Awaiting payment', paid: 'Paid', denied: 'Declined',
+  checkout: 'Checkout in progress', transfer_requested: 'Bank transfer requested', expired: 'Checkout expired', cancelled: 'Checkout cancelled',
+};
 
 async function showDashboard() {
   const approved = user.status === 'approved';
   const offersBox = h('div', {}, h('div', { class: 'loading' }, 'Loading your offers\u2026'));
 
+  const paidParam = new URLSearchParams(location.search).get('paid');
+  if (paidParam) history.replaceState(null, '', location.pathname);
   view.replaceChildren(
+    paidParam ? h('div', { class: 'admin-note ok' }, h('strong', {}, 'Thank you, your payment went through. '),
+      `Order ${paidParam} shows as Paid below within a few seconds, and we've emailed you a confirmation.`) : '',
     h('header', { class: 'page-head' },
       h('span', { class: 'eyebrow' }, 'Buyer account'),
       h('h1', {}, `Hi, ${user.name.split(' ')[0]}.`),
@@ -218,14 +225,52 @@ async function showDashboard() {
         onclick: async () => { await logout().catch(() => {}); user = null; location.hash = ''; showLogin(); },
       }, 'Log out')));
 
-  try {
+  const loadOffers = async () => {
     const offers = await myOffers();
     offersBox.replaceChildren(...(offers.length
       ? offers.map(offerCard)
-      : [h('div', { class: 'empty small' }, approved ? 'No offers yet. Pick listings on the stock page to send one.' : 'No offers yet.')]));
+      : [h('div', { class: 'empty small' }, approved ? 'No orders yet. Pick listings on the stock page to buy or make an offer.' : 'No orders yet.')]));
+    return offers;
+  };
+  try {
+    const offers = await loadOffers();
+    const justPaid = paidParam && offers.find((o) => o.id === paidParam);
+    if (justPaid && justPaid.status !== 'paid') setTimeout(() => loadOffers().catch(() => {}), 4000);
   } catch (err) {
     offersBox.replaceChildren(h('div', { class: 'load-err' }, err.message));
   }
+}
+
+function payActions(o, err) {
+  const busy = (btn, on, text) => { btn.disabled = on; if (text) btn.textContent = text; };
+  const pay = h('button', {
+    class: 'btn sm', type: 'button',
+    onclick: async () => {
+      err.textContent = '';
+      busy(pay, true, 'Opening secure checkout\u2026');
+      try {
+        location.href = (await payOffer(o.id)).url;
+      } catch (ex) {
+        err.textContent = ex.message;
+        busy(pay, false, `Pay ${formatMoney(o.agreedAmount)} by card`);
+      }
+    },
+  }, `Pay ${formatMoney(o.agreedAmount)} by card`);
+  const transfer = o.canTransfer ? h('button', {
+    class: 'btn ghost sm', type: 'button',
+    onclick: async (e) => {
+      if (!confirm('Ask to pay by bank transfer instead? Our team confirms it and emails the invoice.')) return;
+      err.textContent = '';
+      busy(e.target, true);
+      try {
+        e.target.closest('.offer-card').replaceWith(offerCard(await requestTransfer(o.id)));
+      } catch (ex) {
+        err.textContent = ex.message;
+        busy(e.target, false);
+      }
+    },
+  }, 'Request bank transfer') : null;
+  return h('div', { class: 'oc-actions' }, pay, transfer, err);
 }
 
 function offerCard(o) {
@@ -245,7 +290,7 @@ function offerCard(o) {
       h('button', {
         class: 'btn sm', type: 'button',
         onclick: async (e) => {
-          if (!confirm(`Accept ${formatMoney(o.counterAmount)} and get your invoice now?`)) return;
+          if (!confirm(`Accept ${formatMoney(o.counterAmount)}? You'll pay by card next.`)) return;
           e.target.disabled = true;
           err.textContent = '';
           try {
@@ -257,11 +302,15 @@ function offerCard(o) {
         },
       }, `Accept ${formatMoney(o.counterAmount)}`),
       err) : null,
-    o.status === 'accepted' && o.invoice ? invoiceBox(o.invoice) : null,
-    o.status === 'paid' && o.invoice
-      ? h('div', { class: 'remove-ebay' }, h('strong', {}, `Paid ${formatDate(o.invoice.paidAt)}. `),
-        `Invoice ${o.invoice.number}, ${formatMoney(o.invoice.total)}. We'll send tracking once it ships.`,
-        o.invoice.pdfUrl ? h('div', { class: 'oc-actions' }, h('a', { class: 'btn ghost sm', href: o.invoice.pdfUrl, target: '_blank', rel: 'noopener' }, 'Download invoice')) : null)
+    o.status === 'accepted' && o.paymentMethod === 'transfer' && o.invoice ? invoiceBox(o.invoice) : null,
+    o.status === 'accepted' && o.paymentMethod !== 'transfer' ? payActions(o, err) : null,
+    o.status === 'transfer_requested'
+      ? h('div', { class: 'remove-ebay' }, 'Bank transfer requested. Your items are held while our team confirms; we\u2019ll email your invoice with Zelle and wire details.')
+      : null,
+    o.status === 'paid'
+      ? h('div', { class: 'remove-ebay' }, h('strong', {}, `Paid ${formatDate(o.paidAt)}. `),
+        `${formatMoney(o.agreedAmount ?? o.offerAmount)}${o.paymentMethod === 'card' ? ' by card' : ''}. We'll send tracking once it ships.`,
+        o.invoice?.pdfUrl ? h('div', { class: 'oc-actions' }, h('a', { class: 'btn ghost sm', href: o.invoice.pdfUrl, target: '_blank', rel: 'noopener' }, 'Download invoice')) : null)
       : null);
   return card;
 }
@@ -270,7 +319,7 @@ function invoiceBox(inv) {
   const ids = inv.items.map((i) => i.id).join(', ');
   const wa = whatsappLink(`Hi Standard Mobile, I have invoice ${inv.number} for ${formatMoney(inv.total)} (listings ${ids}). Please send wire transfer details.`);
   return h('div', { class: 'remove-ebay' },
-    h('strong', {}, `Invoice ${inv.number}: ${formatMoney(inv.total)}, due ${formatDate(inv.dueDate)}. `),
+    h('strong', {}, `Invoice ${inv.number}: ${formatMoney(inv.total)}, due ${inv.dueDate.slice(0, 10) <= inv.date.slice(0, 10) ? 'on receipt' : formatDate(inv.dueDate)}. `),
     `Pay by Zelle to ${inv.payment.zelle}, or message us on WhatsApp for wire details. Include ${inv.number} with your payment.`,
     h('div', { class: 'oc-actions' },
       inv.pdfUrl ? h('a', { class: 'btn sm', href: inv.pdfUrl, target: '_blank', rel: 'noopener' }, 'Download PDF') : null,

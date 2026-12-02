@@ -26,7 +26,7 @@ function addDays(days) {
 // and returns the invoice record stored on the offer.
 export async function finalizeInvoice(env, ctx, offer, total) {
   const date = nowIso();
-  const dueDate = addDays(Number(env.INVOICE_DUE_DAYS) || 3);
+  const dueDate = addDays(Math.max(0, Number(env.INVOICE_DUE_DAYS) || 0));
   const invoice = {
     number: offer.id,
     date,
@@ -69,7 +69,7 @@ export async function finalizeInvoice(env, ctx, offer, total) {
 }
 
 export async function publicInvoice(env, offerId, invoice) {
-  const { qboId, qboError, ...rest } = invoice;
+  const { qboId, qboError, qboCustomerId, voidError, ...rest } = invoice;
   let pdfUrl = null;
   if (qboId) {
     const { exp, sig } = await signLink(env, offerId, 30 * 86400);
@@ -100,6 +100,7 @@ export async function submitOffer(request, env, ctx) {
     return { id, title: r.title, price: sitePrice(env, r.ebay_price), ebayUrl: r.ebay_url };
   });
   const askingTotal = round2(items.reduce((s, i) => s + i.price, 0));
+  if (offerAmount >= askingTotal) throw new HttpError(400, 'That is at or above the listed price. Use Buy now instead.');
   const offer = {
     id: randomId('OF-'),
     userId: user.id,
@@ -110,19 +111,12 @@ export async function submitOffer(request, env, ctx) {
     items,
     askingTotal,
     offerAmount,
+    agreedAmount: null,
     counterAmount: null,
     invoice: null,
+    payment: null,
     history: [{ at: nowIso(), action: 'submitted', by: 'customer' }],
   };
-
-  if (offerAmount >= askingTotal) {
-    await lockListings(env, offer.id, ids);
-    offer.status = 'accepted';
-    offer.invoice = await finalizeInvoice(env, ctx, offer, askingTotal);
-    offer.history.push({ at: nowIso(), action: 'invoiced', by: 'auto' });
-    await saveOffer(env, offer, ip, true);
-    return json({ result: 'invoiced', offerId: offer.id, invoice: await publicInvoice(env, offer.id, offer.invoice) });
-  }
 
   await saveOffer(env, offer, ip, true);
   ctx.waitUntil(notifyTeamOffer(env, offer));
@@ -131,13 +125,15 @@ export async function submitOffer(request, env, ctx) {
 
 export async function saveOffer(env, o, ip, insert = false) {
   const vals = [o.status, JSON.stringify(o.customer), o.notes, JSON.stringify(o.items), o.askingTotal, o.offerAmount,
-    o.counterAmount, o.invoice ? JSON.stringify(o.invoice) : null, JSON.stringify(o.history)];
+    o.counterAmount, o.invoice ? JSON.stringify(o.invoice) : null, JSON.stringify(o.history),
+    o.agreedAmount ?? null, o.payment ? JSON.stringify(o.payment) : null];
   if (insert) {
-    await env.DB.prepare(`INSERT INTO offers (status, customer, notes, items, asking_total, offer_amount, counter_amount, invoice, history, id, created_at, ip, user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...vals, o.id, o.createdAt, ip || null, o.userId || null).run();
+    await env.DB.prepare(`INSERT INTO offers (status, customer, notes, items, asking_total, offer_amount, counter_amount, invoice, history,
+      agreed_amount, payment, id, created_at, ip, user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...vals, o.id, o.createdAt, ip || null, o.userId || null).run();
   } else {
     await env.DB.prepare(`UPDATE offers SET status = ?, customer = ?, notes = ?, items = ?, asking_total = ?, offer_amount = ?,
-      counter_amount = ?, invoice = ?, history = ? WHERE id = ?`).bind(...vals, o.id).run();
+      counter_amount = ?, invoice = ?, history = ?, agreed_amount = ?, payment = ? WHERE id = ?`).bind(...vals, o.id).run();
   }
 }
 
@@ -153,7 +149,9 @@ export function rowToOffer(r) {
     askingTotal: r.asking_total,
     offerAmount: r.offer_amount,
     counterAmount: r.counter_amount,
+    agreedAmount: r.agreed_amount ?? null,
     invoice: r.invoice ? JSON.parse(r.invoice) : null,
+    payment: r.payment ? JSON.parse(r.payment) : null,
     history: JSON.parse(r.history),
   };
 }
@@ -171,7 +169,7 @@ export async function checkPayments(env, ctx) {
   const { results } = await env.DB.prepare(
     "SELECT * FROM offers WHERE status = 'accepted' AND invoice IS NOT NULL AND created_at > ? ORDER BY created_at LIMIT 200",
   ).bind(since).all();
-  const open = results.map(rowToOffer).filter((o) => o.invoice.qboId);
+  const open = results.map(rowToOffer).filter((o) => o.invoice.qboId && o.payment?.method !== 'card');
   if (!open.length) return { checked: 0, paid: 0 };
 
   const balances = await invoiceBalances(env, open.map((o) => String(o.invoice.qboId)));
@@ -189,8 +187,9 @@ export async function checkPayments(env, ctx) {
   return { checked: open.length, paid };
 }
 
-async function buyerView(env, o) {
+export async function buyerView(env, o) {
   const lastMessage = [...o.history].reverse().find((h) => h.message && h.by !== 'customer');
+  const total = o.agreedAmount ?? o.offerAmount;
   return {
     id: o.id,
     createdAt: o.createdAt,
@@ -199,8 +198,12 @@ async function buyerView(env, o) {
     askingTotal: o.askingTotal,
     offerAmount: o.offerAmount,
     counterAmount: o.counterAmount,
+    agreedAmount: o.agreedAmount,
+    paymentMethod: o.payment?.method || null,
+    paidAt: o.payment?.paidAt || o.invoice?.paidAt || null,
+    canTransfer: o.status === 'accepted' && o.payment?.method !== 'transfer' && total >= (Number(env.TRANSFER_MIN) || 2500),
     message: lastMessage ? lastMessage.message : null,
-    invoice: o.invoice ? await publicInvoice(env, o.id, o.invoice) : null,
+    invoice: o.invoice && !o.invoice.voidedAt ? await publicInvoice(env, o.id, o.invoice) : null,
   };
 }
 
@@ -218,7 +221,8 @@ export async function acceptCounter(request, env, ctx, offerId) {
 
   await lockListings(env, offer.id, offer.items.map((i) => i.id));
   offer.status = 'accepted';
-  offer.invoice = await finalizeInvoice(env, ctx, offer, offer.counterAmount);
+  offer.agreedAmount = offer.counterAmount;
+  offer.payment = { method: 'card' };
   offer.history.push({ at: nowIso(), action: 'accepted counter', by: 'customer', amount: offer.counterAmount });
   await saveOffer(env, offer);
   return json(await buyerView(env, offer));

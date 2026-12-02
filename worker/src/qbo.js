@@ -175,10 +175,12 @@ function allocate(items, total) {
   });
 }
 
-export async function createInvoice(env, offer, total, dueDate) {
+export async function createInvoice(env, offer, total, dueDate, { send = true, card = false } = {}) {
   const [itemId, customerId] = await Promise.all([ensureItem(env), ensureCustomer(env, offer.customer)]);
   const amounts = allocate(offer.items, total);
-  const memo = `Pay by Zelle to ${env.ZELLE_RECIPIENT}. For wire transfer details, message sales on WhatsApp ${env.WHATSAPP_DISPLAY}. Include the invoice number with your payment.`;
+  const memo = card
+    ? 'Paid by card online at standardmobileco.com.'
+    : `Pay by Zelle to ${env.ZELLE_RECIPIENT}. For wire transfer details, message sales on WhatsApp ${env.WHATSAPP_DISPLAY}. Include the invoice number with your payment.`;
   const invoice = (await api(env, 'POST', '/invoice', {
     body: {
       CustomerRef: { value: customerId },
@@ -195,8 +197,27 @@ export async function createInvoice(env, offer, total, dueDate) {
     },
   })).Invoice;
 
-  await api(env, 'POST', `/invoice/${invoice.Id}/send?sendTo=${encodeURIComponent(offer.customer.email)}`, { body: '', contentType: 'application/octet-stream' });
-  return { qboId: invoice.Id, number: invoice.DocNumber || invoice.Id };
+  if (send) await api(env, 'POST', `/invoice/${invoice.Id}/send?sendTo=${encodeURIComponent(offer.customer.email)}`, { body: '', contentType: 'application/octet-stream' });
+  return { qboId: invoice.Id, number: invoice.DocNumber || invoice.Id, customerId };
+}
+
+// Records a payment applied to the invoice, so QuickBooks shows it paid and linked.
+export async function recordPayment(env, { invoiceQboId, customerId, amount, reference, note }) {
+  const payment = (await api(env, 'POST', '/payment', {
+    body: {
+      CustomerRef: { value: customerId },
+      TotalAmt: amount,
+      PaymentRefNum: String(reference).slice(-21),
+      PrivateNote: String(note).slice(0, 4000),
+      Line: [{ Amount: amount, LinkedTxn: [{ TxnId: String(invoiceQboId), TxnType: 'Invoice' }] }],
+    },
+  })).Payment;
+  return { qboId: payment.Id };
+}
+
+export async function voidInvoice(env, qboId) {
+  const inv = (await api(env, 'GET', `/invoice/${encodeURIComponent(qboId)}`)).Invoice;
+  await api(env, 'POST', '/invoice?operation=void', { body: { Id: inv.Id, SyncToken: inv.SyncToken } });
 }
 
 // Returns Map(qboId -> { balance, total }) for the given invoice ids.

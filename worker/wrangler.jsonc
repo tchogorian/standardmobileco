@@ -24,7 +24,8 @@
     "ZELLE_RECIPIENT": "alex@standardmobilecompany.com",
     "WHATSAPP_DISPLAY": "+1 786-613-5141",
     "DISCOUNT": "0.03",
-    "INVOICE_DUE_DAYS": "3",
+    "INVOICE_DUE_DAYS": "0",
+    "TRANSFER_MIN": "2500",
     "QBO_ENV": "sandbox",
     "QBO_CLIENT_ID": "AByXATBXP9CVUaqOMIFtunqRMByt9ZXNW9QL6Wc9W6hieNoc2J",
     "ACCESS_TEAM_DOMAIN": "bluechia.cloudflareaccess.com",
@@ -33,5 +34,5 @@
     "EBAY_RUNAME": "",
     "EBAY_SELLER": "ludatronix"
   }
-  // Secrets (wrangler secret put): QBO_CLIENT_SECRET, EBAY_CLIENT_SECRET, TOKEN_KEY, LINK_SECRET, SYNC_TOKEN, TURNSTILE_SECRET
+  // Secrets (wrangler secret put): QBO_CLIENT_SECRET, EBAY_CLIENT_SECRET, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, TOKEN_KEY, LINK_SECRET, SYNC_TOKEN, TURNSTILE_SECRET
 }

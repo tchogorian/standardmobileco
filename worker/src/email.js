@@ -83,7 +83,7 @@ export function emailCustomerCounter(env, offer, message) {
     offer.items.map((i) => `- ${i.title}`).join('\n'),
     '',
     message || '',
-    `To accept, log in at ${env.SITE_ORIGIN}/account.html and click Accept. Your invoice is created right away.`,
+    `To accept, log in at ${env.SITE_ORIGIN}/account.html, click Accept, then pay by card.`,
     `Questions? Reply to this email or message us on WhatsApp at ${env.WHATSAPP_DISPLAY}.`,
     '',
     'Standard Mobile Company',
@@ -135,6 +135,111 @@ export function emailCustomerPaid(env, offer) {
     'Standard Mobile Company',
   ].join('\n');
   return send(env, { to: offer.customer.email, replyTo: env.TEAM_EMAIL, subject: `Payment received for invoice ${inv.number}`, text });
+}
+
+function orderTotal(offer) {
+  return offer.agreedAmount ?? offer.offerAmount;
+}
+
+export function notifyTeamCardPaid(env, offer, soldElsewhere = []) {
+  const ids = offer.items.map((i) => i.id).join(', ');
+  const total = orderTotal(offer);
+  const inv = offer.invoice || {};
+  const qboLine = inv.qboId
+    ? (offer.payment.qboError
+      ? `QuickBooks invoice ${inv.number} created, but recording the payment FAILED: ${offer.payment.qboError}. Receive the payment on it by hand.`
+      : `QuickBooks invoice ${inv.number} created and marked paid.`)
+    : `QUICKBOOKS INVOICE FAILED: ${inv.qboError || 'unknown error'}. Create it by hand and mark it paid.`;
+  const text = [
+    `PAID BY CARD ${formatMoney(total)}. End these eBay listings now: ${ids}`,
+    soldElsewhere.length ? `WARNING: no longer active on eBay (may have sold there): ${soldElsewhere.map((i) => i.id).join(', ')}. Check before shipping; refund those in Stripe if needed.` : '',
+    '',
+    qboLine,
+    `Stripe payment: ${offer.payment.paymentIntent}`,
+    '',
+    `Order: ${offer.id}`,
+    `Customer: ${customerText(offer.customer)}`,
+    `Listed total: ${formatMoney(offer.askingTotal)}  Paid: ${formatMoney(total)}`,
+    offer.notes ? `Notes: ${offer.notes}` : '',
+    '',
+    itemLines(offer.items),
+  ].join('\n');
+  return send(env, {
+    to: env.TEAM_EMAIL,
+    replyTo: offer.customer.email,
+    subject: `${soldElsewhere.length ? 'CHECK ' : ''}PAID BY CARD ${formatMoney(total)}: end eBay ${ids}`.slice(0, 200),
+    text,
+  });
+}
+
+export function emailCustomerCardPaid(env, offer) {
+  const inv = offer.invoice || {};
+  const text = [
+    `Hi ${offer.customer.name},`,
+    '',
+    `Thank you. We received your card payment of ${formatMoney(orderTotal(offer))} for order ${offer.id}${inv.number && inv.number !== offer.id ? ` (invoice ${inv.number})` : ''}.`,
+    "We're preparing your order and will send tracking once it ships.",
+    '',
+    offer.items.map((i) => `- ${i.title}`).join('\n'),
+    '',
+    `Your orders: ${env.SITE_ORIGIN}/account.html`,
+    '',
+    'Standard Mobile Company',
+  ].join('\n');
+  return send(env, { to: offer.customer.email, replyTo: env.TEAM_EMAIL, subject: `Payment received for order ${offer.id}`, text });
+}
+
+export function emailCustomerAccepted(env, offer, message) {
+  const text = [
+    `Hi ${offer.customer.name},`,
+    '',
+    `Good news: we accepted your offer of ${formatMoney(orderTotal(offer))} for:`,
+    '',
+    offer.items.map((i) => `- ${i.title}`).join('\n'),
+    '',
+    message || '',
+    `Pay by card from your account: ${env.SITE_ORIGIN}/account.html`,
+    'Please pay soon. These items also sell on other channels, and stock is only guaranteed once payment is received.',
+    '',
+    'Standard Mobile Company',
+  ].join('\n');
+  return send(env, { to: offer.customer.email, replyTo: env.TEAM_EMAIL, subject: `Offer accepted: ${formatMoney(orderTotal(offer))}, ready to pay`, text });
+}
+
+export function emailCustomerCardOnly(env, offer, message) {
+  const text = [
+    `Hi ${offer.customer.name},`,
+    '',
+    `For order ${offer.id} (${formatMoney(orderTotal(offer))}) we can only accept card payment.`,
+    message || '',
+    `Pay by card from your account: ${env.SITE_ORIGIN}/account.html`,
+    '',
+    'Standard Mobile Company',
+  ].join('\n');
+  return send(env, { to: offer.customer.email, replyTo: env.TEAM_EMAIL, subject: `Order ${offer.id}: please pay by card`, text });
+}
+
+export function notifyTeamTransferRequest(env, offer) {
+  const text = [
+    `Bank transfer requested for ${formatMoney(orderTotal(offer))}. Approve (sends the Zelle/wire invoice) or ask for card:`,
+    `${env.SITE_ORIGIN}/admin.html`,
+    '',
+    `Order: ${offer.id}`,
+    `Customer: ${customerText(offer.customer)}`,
+    '',
+    itemLines(offer.items),
+  ].join('\n');
+  return send(env, {
+    to: env.TEAM_EMAIL,
+    replyTo: offer.customer.email,
+    subject: `Bank transfer request ${formatMoney(orderTotal(offer))} from ${offer.customer.company || offer.customer.name}`.slice(0, 200),
+    text,
+  });
+}
+
+export function notifyTeamPaymentProblem(env, offer, problem) {
+  const text = [`PAYMENT PROBLEM on order ${offer.id}`, '', problem, '', `Customer: ${customerText(offer.customer)}`, '', itemLines(offer.items)].join('\n');
+  return send(env, { to: env.TEAM_EMAIL, replyTo: offer.customer.email, subject: `PAYMENT PROBLEM ${offer.id}`, text });
 }
 
 export function notifyTeamSignup(env, user) {
@@ -191,7 +296,8 @@ export function emailCustomerInvoiceFallback(env, offer, invoice) {
   const text = [
     `Hi ${offer.customer.name},`,
     '',
-    `Here is your invoice ${invoice.number} for ${formatMoney(invoice.total)}, due ${invoice.dueDate.slice(0, 10)}.`,
+    `Here is your invoice ${invoice.number} for ${formatMoney(invoice.total)}, due ${invoice.dueDate.slice(0, 10) <= invoice.date.slice(0, 10) ? 'on receipt' : invoice.dueDate.slice(0, 10)}.`,
+    'Items are not reserved until payment is received; they may still sell on other channels.',
     '',
     offer.items.map((i) => `- ${i.title} (eBay #${i.id}) ${formatMoney(i.price)}`).join('\n'),
     '',

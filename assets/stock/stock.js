@@ -1,5 +1,5 @@
-import { CONFIG, getStock, submitOffer, formatMoney, whatsappLink } from './api.js';
-import { h, formatDate, formatDateTime } from './dom.js';
+import { CONFIG, getStock, submitOffer, startCheckout, cancelCheckout, TRANSFER_MIN, formatMoney } from './api.js';
+import { h, formatDateTime } from './dom.js';
 
 const state = { stock: null, category: 'All', query: '', sort: 'featured', selected: new Set() };
 const $ = (id) => document.getElementById(id);
@@ -11,7 +11,13 @@ async function init() {
   $('sort').addEventListener('change', (e) => { state.sort = e.target.value; renderList(); });
   $('sel-clear').addEventListener('click', () => { state.selected.clear(); renderList(); });
   $('sel-offer').addEventListener('click', openOfferModal);
+  $('sel-buy').addEventListener('click', openBuyModal);
   $('s-ebay').href = CONFIG.EBAY_STORE_URL;
+  const cancelled = new URLSearchParams(location.search).get('cancelled');
+  if (cancelled) {
+    history.replaceState(null, '', location.pathname);
+    if (/^OF-[A-Z0-9]{10}$/.test(cancelled)) await cancelCheckout(cancelled).catch(() => {});
+  }
   await loadStock();
 }
 
@@ -184,16 +190,14 @@ function openOfferModal() {
   if (!items.length) return;
   const asking = askingTotal(items);
 
-  const offerInput = h('input', { name: 'offer', type: 'number', min: '1', step: '0.01', required: true, value: asking.toFixed(2), inputmode: 'decimal' });
+  const offerInput = h('input', { name: 'offer', type: 'number', min: '1', step: '0.01', required: true, inputmode: 'decimal' });
   const hint = h('div', { class: 'hint ok' });
   const updateHint = () => {
     const v = Number(offerInput.value);
     if (!(v > 0)) { hint.className = 'hint'; hint.textContent = ''; return; }
     if (v >= asking) {
-      hint.className = 'hint ok';
-      hint.textContent = v > asking
-        ? 'Above asking: you get an invoice for the listed price right away.'
-        : 'At asking price: you get an invoice right away.';
+      hint.className = 'hint warn';
+      hint.textContent = 'That is the listed price or more. Use Buy now instead.';
     } else {
       hint.className = 'hint warn';
       hint.textContent = `${Math.round((1 - v / asking) * 100)}% below asking: our team reviews it and replies by email.`;
@@ -208,8 +212,8 @@ function openOfferModal() {
     h('label', { class: 'fl' }, `Your offer (asking ${formatMoney(asking)}) *`, offerInput),
     hint,
     h('label', { class: 'fl' }, 'Notes', h('textarea', { name: 'notes', maxlength: '1000', placeholder: 'Shipping destination, payment timing, questions' })),
-    h('p', { class: 'hint' }, `The invoice goes to the details on your account, ${state.stock.viewer.name}. `,
-      h('a', { class: 'inline-link', href: 'account.html' }, 'Edit details')),
+    h('p', { class: 'hint' }, 'If we accept, you pay by card from your account. ',
+      h('a', { class: 'inline-link', href: 'account.html' }, 'My account')),
     err,
     h('div', { class: 'actions' },
       h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'),
@@ -218,7 +222,7 @@ function openOfferModal() {
   form.addEventListener('submit', (e) => onSubmitOffer(e, form, items, asking, submit, err));
 
   openModal([
-    h('h2', {}, 'Submit an offer'),
+    h('h2', {}, 'Make an offer'),
     h('p', { class: 'sub' }, `${items.length} listing${items.length > 1 ? 's' : ''} selected.`),
     h('ul', { class: 'picked' },
       ...items.map((l) => h('li', {}, h('span', {}, l.title), h('span', {}, formatMoney(l.sitePrice)))),
@@ -233,10 +237,7 @@ async function onSubmitOffer(e, form, items, asking, submit, err) {
   const f = new FormData(form);
   const offerAmount = Math.round(Number(f.get('offer')) * 100) / 100;
   if (!(offerAmount > 0)) return void (err.textContent = 'Enter your offer.');
-
-  // Browsers only allow pop-ups during the click itself, so reserve the WhatsApp tab now.
-  const waTab = offerAmount >= asking ? window.open('', '_blank') : null;
-  if (waTab) waTab.opener = null;
+  if (offerAmount >= asking) return void (err.textContent = 'That is the listed price or more. Use Buy now instead.');
 
   submit.disabled = true;
   submit.textContent = 'Sending\u2026';
@@ -247,26 +248,73 @@ async function onSubmitOffer(e, form, items, asking, submit, err) {
       notes: String(f.get('notes') || '').trim(),
     });
     state.selected.clear();
-    if (res.result === 'invoiced') {
-      const link = whatsappLink(waMessage(res.invoice));
-      if (waTab) waTab.location.href = link;
-      showInvoice(res.invoice, link);
-    } else {
-      if (waTab) waTab.close();
-      showReceived(res);
-    }
+    showReceived(res);
     loadStock();
   } catch (ex) {
-    if (waTab) waTab.close();
     err.textContent = ex.message || 'Something went wrong. Try again.';
     submit.disabled = false;
     submit.textContent = 'Submit offer';
   }
 }
 
-function waMessage(inv) {
-  const ids = inv.items.map((i) => i.id).join(', ');
-  return `Hi Standard Mobile, I just requested invoice ${inv.number} for ${formatMoney(inv.total)} (listings ${ids}). Please send wire transfer details.`;
+function openBuyModal() {
+  const items = selectedItems();
+  if (!items.length) return;
+  const total = askingTotal(items);
+  const err = h('div', { class: 'f-err', role: 'alert' });
+  const payBtn = h('button', { class: 'btn', type: 'button' }, `Pay ${formatMoney(total)} by card`);
+  const transferBtn = total >= TRANSFER_MIN
+    ? h('button', { class: 'btn ghost', type: 'button' }, 'Request bank transfer')
+    : null;
+
+  const go = async (method, btn) => {
+    err.textContent = '';
+    payBtn.disabled = true;
+    if (transferBtn) transferBtn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = method === 'card' ? 'Opening secure checkout\u2026' : 'Sending\u2026';
+    try {
+      const res = await startCheckout({ listingIds: items.map((l) => l.id), method });
+      state.selected.clear();
+      if (res.url) { location.href = res.url; return; }
+      showTransferRequested(res);
+      loadStock();
+    } catch (ex) {
+      err.textContent = ex.message || 'Something went wrong. Try again.';
+      btn.textContent = label;
+      payBtn.disabled = false;
+      if (transferBtn) transferBtn.disabled = false;
+    }
+  };
+  payBtn.addEventListener('click', () => go('card', payBtn));
+  if (transferBtn) transferBtn.addEventListener('click', () => go('transfer', transferBtn));
+
+  openModal([
+    h('h2', {}, 'Buy now'),
+    h('p', { class: 'sub' }, `${items.length} listing${items.length > 1 ? 's' : ''} at the listed price.`),
+    h('ul', { class: 'picked' },
+      ...items.map((l) => h('li', {}, h('span', {}, l.title), h('span', {}, formatMoney(l.sitePrice)))),
+      h('li', { class: 'tot' }, h('span', {}, 'Total'), h('span', {}, formatMoney(total)))),
+    h('p', { class: 'hint' }, 'You pay on Stripe\u2019s secure page by debit or credit card, Apple Pay or Google Pay. Items are held for 30 minutes while you pay.'),
+    transferBtn ? h('p', { class: 'hint' }, `Orders of ${formatMoney(TRANSFER_MIN)} or more can request bank transfer instead; our team confirms it first.`) : null,
+    err,
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn ghost', type: 'button', onclick: closeModal }, 'Cancel'),
+      transferBtn,
+      payBtn),
+  ]);
+}
+
+function showTransferRequested(res) {
+  openModal([
+    h('div', { class: 'done' },
+      h('div', { class: 'ck' }, '\u2713'),
+      h('h2', {}, 'Bank transfer requested'),
+      h('p', { class: 'sub' }, `Reference ${res.offerId}. These items are held for you. Our team will confirm and email your invoice with Zelle and wire details, or ask you to pay by card.`),
+      h('div', { class: 'actions' },
+        h('a', { class: 'btn ghost', href: 'account.html' }, 'My orders'),
+        h('button', { class: 'btn', type: 'button', onclick: closeModal }, 'Done'))),
+  ]);
 }
 
 function showReceived(res) {
@@ -278,47 +326,5 @@ function showReceived(res) {
       h('div', { class: 'actions' },
         h('a', { class: 'btn ghost', href: 'account.html' }, 'My offers'),
         h('button', { class: 'btn', type: 'button', onclick: closeModal }, 'Done'))),
-  ]);
-}
-
-function showInvoice(inv, waLink) {
-  const c = inv.customer;
-  const invoice = h('div', { class: 'invoice' },
-    h('div', { class: 'inv-head' },
-      h('img', { src: 'assets/logo.png?v=3', alt: CONFIG.COMPANY_NAME }),
-      h('div', { class: 'meta' },
-        h('strong', {}, `Invoice ${inv.number}`),
-        `Issued ${formatDate(inv.date)}`, h('br'),
-        `Due ${formatDate(inv.dueDate)}`)),
-    h('div', { class: 'inv-to' },
-      h('div', { class: 'l' }, 'Bill to'),
-      c.name, c.company ? ` \u00b7 ${c.company}` : '', h('br'), c.email, h('br'), c.phone),
-    h('table', { class: 'inv' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', {}, 'Listing'), h('th', { class: 'num' }, 'Price'))),
-      h('tbody', {}, ...inv.items.map((i) => h('tr', {},
-        h('td', {}, i.title), h('td', {}, i.id), h('td', { class: 'num' }, formatMoney(i.price))))),
-      h('tfoot', {},
-        inv.total !== inv.subtotal ? h('tr', {}, h('td', { colspan: '2' }, 'Listed total'), h('td', { class: 'num' }, formatMoney(inv.subtotal))) : null,
-        h('tr', { class: 'total' }, h('td', { colspan: '2' }, 'Total due'), h('td', { class: 'num' }, formatMoney(inv.total))))),
-    h('div', { class: 'pay' },
-      h('h4', {}, 'Payment'),
-      h('p', {}, h('strong', {}, 'Zelle: '), inv.payment.zelle),
-      h('p', {}, 'Wire transfer: message our sales team on WhatsApp for bank details.'),
-      h('p', {}, `Reference ${inv.number} with your payment.`)));
-
-  const download = () => {
-    if (inv.pdfUrl) { window.open(inv.pdfUrl, '_blank', 'noopener'); return; }
-    document.body.classList.add('printing');
-    window.addEventListener('afterprint', () => document.body.classList.remove('printing'), { once: true });
-    window.print();
-  };
-
-  openModal([
-    h('h2', {}, 'Your invoice'),
-    h('p', { class: 'sub' }, `We emailed a copy to ${c.email}. These listings are now held for you.`),
-    invoice,
-    h('div', { class: 'actions' },
-      h('a', { class: 'btn wa', href: waLink, target: '_blank', rel: 'noopener' }, 'WhatsApp sales for wire details'),
-      h('button', { class: 'btn', type: 'button', onclick: download }, 'Download PDF')),
   ]);
 }

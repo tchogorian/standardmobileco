@@ -1,7 +1,9 @@
 import { HttpError, json, readJson, money, str, nowIso } from './util.js';
 import { rowToOffer, getOffer, saveOffer, lockListings, finalizeInvoice } from './offers.js';
-import { emailCustomerCounter, emailCustomerDenied, emailUserApproved, emailUserRejected } from './email.js';
+import { emailCustomerCounter, emailCustomerDenied, emailUserApproved, emailUserRejected, emailCustomerAccepted, emailCustomerCardOnly } from './email.js';
 import { publicUser, deleteUserSessions } from './accounts.js';
+import { fulfilSession, voidQuietly, releaseHolds } from './checkout.js';
+import * as stripe from './stripe.js';
 
 const OPEN = new Set(['pending', 'countered']);
 
@@ -25,8 +27,19 @@ export async function decideOffer(request, env, ctx, admin, offerId, action) {
     const amount = offer.status === 'countered' ? offer.counterAmount : offer.offerAmount;
     await lockListings(env, offer.id, offer.items.map((i) => i.id));
     offer.status = 'accepted';
-    offer.invoice = await finalizeInvoice(env, ctx, offer, amount);
+    offer.agreedAmount = amount;
+    offer.payment = { method: 'card' };
     entry.amount = amount;
+    ctx.waitUntil(emailCustomerAccepted(env, offer, message));
+  } else if (action === 'approve_transfer') {
+    if (offer.status !== 'transfer_requested') throw new HttpError(409, `Offer is ${offer.status}.`);
+    offer.status = 'accepted';
+    offer.invoice = await finalizeInvoice(env, ctx, offer, offer.agreedAmount ?? offer.offerAmount);
+  } else if (action === 'card_only') {
+    if (offer.status !== 'transfer_requested') throw new HttpError(409, `Offer is ${offer.status}.`);
+    offer.status = 'accepted';
+    offer.payment = { method: 'card', attempt: offer.payment?.attempt || 0 };
+    ctx.waitUntil(emailCustomerCardOnly(env, offer, message));
   } else if (action === 'counter') {
     if (!OPEN.has(offer.status)) throw new HttpError(409, `Offer is already ${offer.status}.`);
     offer.counterAmount = money(body.counterAmount, 'Counter');
@@ -38,8 +51,17 @@ export async function decideOffer(request, env, ctx, admin, offerId, action) {
     offer.status = 'denied';
     ctx.waitUntil(emailCustomerDenied(env, offer, message));
   } else if (action === 'release') {
-    if (offer.status !== 'accepted') throw new HttpError(409, 'Only invoiced offers can be released.');
-    await env.DB.prepare('UPDATE listings SET held_by = NULL WHERE held_by = ?').bind(offer.id).run();
+    if (offer.status !== 'accepted' && offer.status !== 'transfer_requested') throw new HttpError(409, 'Only orders awaiting payment can be released.');
+    if (offer.payment?.sessionId) {
+      const s = await stripe.expireSession(env, offer.payment.sessionId);
+      if (s.status === 'complete') {
+        await fulfilSession(env, ctx, s);
+        throw new HttpError(409, 'This order was just paid by card. Refresh.');
+      }
+    }
+    await releaseHolds(env, offer.id);
+    await voidQuietly(env, offer);
+    offer.payment = offer.payment ? { method: offer.payment.method, attempt: offer.payment.attempt } : null;
     offer.status = 'denied';
   } else {
     throw new HttpError(404, 'Unknown action.');

@@ -157,6 +157,8 @@ table.inv tfoot tr.total td{font-size:1.05rem;padding-top:.8rem}
 .status.accepted{background:#fff4e0;color:var(--warn)}
 .status.paid{background:#e7f6ec;color:var(--ok)}
 .status.denied{background:#fbeaea;color:var(--bad)}
+.status.transfer_requested,.status.checkout{background:#eef4ff;color:var(--acc)}
+.status.expired,.status.cancelled{background:#f1f1f3;color:var(--muted)}
 .admin-note.ok{background:#e7f6ec;border-color:#bfe3cb;color:#185c35}
 .admin-note .btn{margin-left:6px}
 .qbo-error{margin-top:12px;background:#fbeaea;border-radius:12px;padding:10px 14px;font-size:.82rem;color:#8a2a1f;word-break:break-word}
@@ -165,7 +167,11 @@ table.inv tfoot tr.total td{font-size:1.05rem;padding-top:.8rem}
 /* buyer access + accounts */
 .access-note{background:#eef4ff;border:1px solid #cfe0fb;color:#1d3f73;border-radius:12px;padding:12px 16px;font-size:.86rem;margin-top:18px;max-width:760px}
 .access-note .btn{margin-top:4px}
-.row.locked{cursor:default}
+.row.locked{cursor:pointer}
+.stat-btn{border:2px solid transparent;text-align:left;font-family:var(--f);color:var(--ink);cursor:pointer;transition:border-color .15s}
+.stat-btn:hover{border-color:#cfd6e0}
+.stat-btn.active{border-color:var(--acc);background:#eef4ff}
+.actions.center{justify-content:center}
 .locked-price{font-size:.74rem;font-weight:600;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
 .inline-link{color:var(--acc);font-weight:600}
 .auth{max-width:520px;margin:0 auto;padding:56px 0 20px}
