@@ -1,0 +1,10 @@
+.assetsignore
+.git
+.github
+.gitignore
+.DS_Store
+**/.DS_Store
+worker
+scripts
+STOCK-INTEGRATION.md
+content-calendar-30-days.md
