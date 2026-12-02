@@ -195,7 +195,7 @@ function showReset(token) {
 
 // ---------- logged in ----------
 
-const STATUS_LABEL = { pending: 'Under review', countered: 'Counter offer', accepted: 'Invoiced', denied: 'Declined' };
+const STATUS_LABEL = { pending: 'Under review', countered: 'Counter offer', accepted: 'Awaiting payment', paid: 'Paid', denied: 'Declined' };
 
 async function showDashboard() {
   const approved = user.status === 'approved';
@@ -257,7 +257,12 @@ function offerCard(o) {
         },
       }, `Accept ${formatMoney(o.counterAmount)}`),
       err) : null,
-    o.status === 'accepted' && o.invoice ? invoiceBox(o.invoice) : null);
+    o.status === 'accepted' && o.invoice ? invoiceBox(o.invoice) : null,
+    o.status === 'paid' && o.invoice
+      ? h('div', { class: 'remove-ebay' }, h('strong', {}, `Paid ${formatDate(o.invoice.paidAt)}. `),
+        `Invoice ${o.invoice.number}, ${formatMoney(o.invoice.total)}. We'll send tracking once it ships.`,
+        o.invoice.pdfUrl ? h('div', { class: 'oc-actions' }, h('a', { class: 'btn ghost sm', href: o.invoice.pdfUrl, target: '_blank', rel: 'noopener' }, 'Download invoice')) : null)
+      : null);
   return card;
 }
 

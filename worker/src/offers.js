@@ -1,7 +1,7 @@
 import { HttpError, json, readJson, str, money, round2, randomId, nowIso, sitePrice, signLink, rateLimit } from './util.js';
 import { loadListings } from './stock.js';
-import { createInvoice, invoicePdf } from './qbo.js';
-import { notifyTeamInvoiced, notifyTeamOffer, emailCustomerInvoiceFallback } from './email.js';
+import { createInvoice, invoicePdf, invoiceBalances, connected as qboConnected } from './qbo.js';
+import { notifyTeamInvoiced, notifyTeamOffer, emailCustomerInvoiceFallback, notifyTeamPaid, emailCustomerPaid } from './email.js';
 import { requireUser } from './accounts.js';
 import { ensureFresh } from './ebay.js';
 
@@ -161,6 +161,32 @@ export function rowToOffer(r) {
 export async function getOffer(env, id) {
   const r = await env.DB.prepare('SELECT * FROM offers WHERE id = ?').bind(id).first();
   return r ? rowToOffer(r) : null;
+}
+
+// Marks invoiced offers as paid once QuickBooks shows a zero balance (the PNC deposit was matched to the
+// invoice in QuickBooks). Runs from the cron trigger.
+export async function checkPayments(env, ctx) {
+  if (!(await qboConnected(env))) return { checked: 0, paid: 0 };
+  const since = new Date(Date.now() - 90 * 86400_000).toISOString();
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM offers WHERE status = 'accepted' AND invoice IS NOT NULL AND created_at > ? ORDER BY created_at LIMIT 200",
+  ).bind(since).all();
+  const open = results.map(rowToOffer).filter((o) => o.invoice.qboId);
+  if (!open.length) return { checked: 0, paid: 0 };
+
+  const balances = await invoiceBalances(env, open.map((o) => String(o.invoice.qboId)));
+  let paid = 0;
+  for (const offer of open) {
+    const b = balances.get(String(offer.invoice.qboId));
+    if (!b || b.balance > 0.005) continue;
+    offer.status = 'paid';
+    offer.invoice.paidAt = nowIso();
+    offer.history.push({ at: offer.invoice.paidAt, action: 'paid', by: 'quickbooks' });
+    await saveOffer(env, offer);
+    ctx.waitUntil(Promise.all([notifyTeamPaid(env, offer), emailCustomerPaid(env, offer)]));
+    paid++;
+  }
+  return { checked: open.length, paid };
 }
 
 async function buyerView(env, o) {
