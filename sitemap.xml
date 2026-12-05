@@ -10,7 +10,7 @@
   </url>
   <url>
     <loc>https://standardmobileco.com/insights.html</loc>
-    <lastmod>2026-12-04</lastmod>
+    <lastmod>2026-12-05</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
@@ -28,6 +28,12 @@
   </url>
 
   <!-- Articles -->
+  <url>
+    <loc>https://standardmobileco.com/articles/board-level-repair-economics-flagship-phones.html</loc>
+    <lastmod>2026-12-05</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
   <url>
     <loc>https://standardmobileco.com/articles/parts-harvesting-versus-selling-whole-unit.html</loc>
     <lastmod>2026-12-04</lastmod>
