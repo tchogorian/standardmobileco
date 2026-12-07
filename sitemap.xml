@@ -10,7 +10,7 @@
   </url>
   <url>
     <loc>https://standardmobileco.com/insights.html</loc>
-    <lastmod>2026-12-06</lastmod>
+    <lastmod>2026-12-07</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
@@ -28,6 +28,12 @@
   </url>
 
   <!-- Articles -->
+  <url>
+    <loc>https://standardmobileco.com/articles/activation-locks-frp-icloud-locks-mixed-lots.html</loc>
+    <lastmod>2026-12-07</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
   <url>
     <loc>https://standardmobileco.com/articles/how-wholesale-buyers-treat-water-damaged-lots.html</loc>
     <lastmod>2026-12-06</lastmod>
